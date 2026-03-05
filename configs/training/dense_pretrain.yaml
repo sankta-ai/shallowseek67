@@ -1,0 +1,219 @@
+# Dense Model Pretraining Configuration
+# =======================================
+# Stage 1: Train dense 670M model before lottery ticket extraction
+# Target: 100B tokens on diverse web corpus
+
+training:
+  name: "shallowseek-670m-dense-pretrain"
+  stage: "pretraining"
+  description: "Dense model pretraining with physics-informed optimization"
+
+  # Model
+  model_config: "configs/model/shallowseek_670m.yaml"
+
+  # Override sparse settings for dense training
+  model_overrides:
+    topology:
+      method: null             # No sparsity yet
+      target_sparsity: 0.0
+    quantization:
+      enabled: false           # Train in full precision
+    mamba2:
+      use_sparse: false        # Dense activation
+
+  # Data
+  data:
+    # Training data paths
+    train_data:
+      - "data/c4/train/*.jsonl"
+      - "data/pile/train/*.jsonl"
+      - "data/github/train/*.jsonl"
+      - "data/arxiv/train/*.jsonl"
+      - "data/books/train/*.jsonl"
+
+    # Validation data
+    val_data:
+      - "data/c4/val/*.jsonl"
+      - "data/pile/val/*.jsonl"
+
+    # Data mixing ratios
+    mixing_ratios:
+      c4: 0.3
+      pile: 0.3
+      github: 0.15
+      arxiv: 0.15
+      books: 0.10
+
+    # Preprocessing
+    max_seq_length: 4096
+    tokenizer: "pretrained/tokenizer.pkl"
+
+    # Data loading
+    num_workers: 8
+    prefetch_factor: 4
+    pin_memory: true
+
+  # Training loop
+  optimization:
+    # Optimizer
+    optimizer: "adamw"
+    learning_rate: 3.0e-4
+    weight_decay: 0.01
+    betas: [0.9, 0.999]
+    eps: 1.0e-8
+
+    # Learning rate schedule
+    lr_schedule:
+      type: "cosine"
+      warmup_steps: 2000
+      max_steps: 100000
+      min_lr: 3.0e-5
+
+    # Gradient clipping
+    grad_clip: 1.0
+    grad_clip_type: "norm"
+
+    # Mixed precision
+    mixed_precision:
+      enabled: true
+      dtype: "bfloat16"
+      loss_scale: "dynamic"
+
+    # Gradient accumulation
+    gradient_accumulation_steps: 4
+
+  # Physics-informed optimization
+  physics_loss:
+    enabled: true
+
+    # Energy regularization
+    lambda_energy: 0.01
+    energy_target: 0.0
+
+    # Spectral regularization
+    lambda_spectral: 0.01
+    spectral_norm_target: 1.0
+
+    # Manifold constraint
+    lambda_manifold: 0.01
+    manifold_type: "sphere"
+    manifold_radius: 1.0
+
+    # Gradient flow regularization
+    lambda_gradient: 0.005
+    max_gradient_norm: 10.0
+
+  # Batch configuration
+  batch:
+    per_device_batch_size: 8
+    global_batch_size: 256    # Across all devices
+    eval_batch_size: 16
+
+  # Training steps
+  steps:
+    max_steps: 100000          # ~100B tokens
+    eval_every: 1000
+    save_every: 5000
+    log_every: 100
+
+  # Checkpointing
+  checkpointing:
+    save_dir: "checkpoints/dense_pretrain"
+    keep_last_n: 5
+    save_best: true
+    metric: "val_loss"
+    mode: "min"
+
+  # Distributed training
+  distributed:
+    backend: "nccl"
+    world_size: 8              # 8 GPUs
+
+    # DDP settings
+    find_unused_parameters: false
+    gradient_as_bucket_view: true
+
+    # ZeRO optimization
+    use_zero: true
+    zero_stage: 2
+    offload_optimizer: false
+    offload_param: false
+
+  # Logging
+  logging:
+    use_wandb: true
+    wandb_project: "shallowseek"
+    wandb_run_name: "dense-pretrain-670m"
+
+    use_tensorboard: true
+    tensorboard_dir: "logs/dense_pretrain"
+
+    # What to log
+    log_lr: true
+    log_grad_norm: true
+    log_param_norm: true
+    log_physics_loss: true
+
+  # Evaluation
+  evaluation:
+    metrics:
+      - "perplexity"
+      - "loss"
+
+    # Evaluation datasets
+    eval_datasets:
+      - name: "c4_val"
+        path: "data/c4/val"
+      - name: "pile_val"
+        path: "data/pile/val"
+
+    # Early stopping
+    early_stopping:
+      enabled: true
+      patience: 10
+      metric: "val_loss"
+      mode: "min"
+
+  # Validation
+  validation:
+    validate_every: 1000
+    validation_steps: 100
+
+    # Additional validation tasks
+    tasks:
+      - name: "hellaswag"
+        few_shot: 0
+      - name: "arc_easy"
+        few_shot: 0
+      - name: "winogrande"
+        few_shot: 0
+
+  # Environment
+  environment:
+    seed: 42
+    deterministic: false       # Allow non-determinism for speed
+    cudnn_benchmark: true
+
+    # Profiling
+    profile: false
+    profile_steps: [100, 110]
+
+# Resource estimates
+resources:
+  gpus: 8
+  gpu_type: "A100-80GB"
+  estimated_time: "5 days"
+  estimated_cost: "$5000"
+
+  memory_per_gpu: "60GB"
+  peak_memory_per_gpu: "75GB"
+
+# Notes
+notes: |
+  Stage 1 of 6-stage training pipeline:
+  1. Dense pretraining (this config) - 100B tokens
+  2. Lottery ticket extraction - Find winning subnetwork
+  3. Sparse retraining - Train pruned model
+  4. 4-bit quantization - QLoRA fine-tuning
+  5. GRPO agentic tuning - Tool use & reasoning
+  6. CoT distillation - Transfer from larger models

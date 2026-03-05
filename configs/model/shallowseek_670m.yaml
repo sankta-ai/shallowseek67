@@ -1,0 +1,199 @@
+# ShallowSeek 670M Model Configuration
+# =====================================
+# Balanced mobile-optimized sparse agentic model
+# Effective params: ~200M active (70% sparse) + 4-bit quantization
+# Target memory: ~50-100MB on device
+
+model:
+  name: "shallowseek-670m"
+  version: "1.0.0"
+  description: "Mobile-optimized sparse agentic language model"
+
+  # Architecture
+  architecture:
+    type: "shallowseek"
+
+    # Core dimensions
+    d_model: 512
+    n_layers: 12
+    vocab_size: 50000
+    max_seq_length: 4096
+
+    # Hierarchical layer allocation
+    hierarchy:
+      rcl_layers: 4    # Fast reactive layers
+      slm_layers: 4    # Strategic reasoning layers
+      hrm_layers: 4    # Deep reasoning layers
+
+    # Mamba2 backbone
+    mamba2:
+      d_state: 16
+      d_conv: 4
+      expand_factor: 2
+      use_tsep: true           # Mobile-optimized state evolution
+      use_sparse: true         # Turbo Sparse activation
+      alpha_residual: 0.1      # Residual-in-recursion strength
+      spectral_norm: true      # Spectral parameterization
+      state_sparsity: 0.4      # 40% state matrix sparsity
+
+    # mHC (Manifold-Constrained Hyper-Connections)
+    mhc:
+      n_streams: 4
+      use_dynamic: false       # Static for mobile (faster)
+      sinkhorn_iters: 10       # Reduced for speed
+      alpha_init: 0.01
+
+    # RLM (Recursive Language Model)
+    rlm:
+      rcl_max_depth: 1         # No recursion for RCL
+      slm_max_depth: 2         # 1 recursion for SLM
+      hrm_max_depth: 3         # 2 recursions for HRM
+      confidence_threshold:
+        rcl: 1.0               # Never recurse
+        slm: 0.6               # Moderate
+        hrm: 0.3               # Aggressive recursion
+      enable_checkpointing: true
+
+    # TTT (Test-Time Training) - HRM only
+    ttt:
+      enable: true
+      mode: "consistency"      # Self-consistency loss
+      min_steps: 1
+      max_steps: 5             # Limited for mobile
+      learning_rate: 1.0e-4
+      adaptive: true
+
+    # Embedding layer
+    embedding:
+      manifold_type: "sphere"
+      manifold_radius: 1.0
+      use_semantic_layers: true
+      fusion_strategy: "weighted"  # Faster than attention
+      enable_lexical: true
+      enable_conceptual: true
+      enable_logical: false    # Disabled for mobile
+      enable_agentic: false    # Disabled for mobile
+      dropout: 0.0
+
+  # Topology (Sparse Network)
+  topology:
+    method: "lottery_ticket"
+    target_sparsity: 0.7       # 70% parameters pruned
+    use_iterative: true
+    n_rounds: 10
+
+    # Structured sparsity
+    block_sparse: true
+    block_size: [16, 16]       # GPU-friendly blocks
+
+    # Channel pruning
+    channel_prune: true
+    channel_sparsity: 0.3
+
+  # Quantization
+  quantization:
+    enabled: true
+    method: "nf4"              # 4-bit NormalFloat
+    compute_dtype: "bfloat16"
+    quant_type: "nf4"
+    use_double_quant: true
+
+    # LoRA for fine-tuning
+    lora:
+      enabled: true
+      rank: 8
+      alpha: 16
+      dropout: 0.05
+      target_modules:
+        - "in_proj"
+        - "out_proj"
+
+  # Routing (Cognitive Hierarchy)
+  routing:
+    strategy: "budget"         # Strict budget on mobile
+
+    # Complexity thresholds
+    thresholds:
+      rcl_threshold: 0.3       # Easy tokens → RCL
+      slm_threshold: 0.7       # Medium tokens → SLM
+      # Hard tokens → HRM
+
+    # Budget allocation
+    budget:
+      max_hrm_ratio: 0.1       # At most 10% tokens use HRM
+      max_slm_ratio: 0.3       # At most 30% tokens use SLM
+      # Rest use RCL
+
+  # Agentic capabilities
+  agentic:
+    enabled: true
+    max_concurrent_tools: 2    # Mobile limit
+
+    # LMCache
+    lmcache:
+      enabled: true
+      backend: "redis"
+      max_cache_size_mb: 100
+      ttl_seconds: 3600
+
+    # Default tools
+    default_tools:
+      - "calculator"
+      - "search"
+      - "code_exec"
+
+  # Safety
+  safety:
+    preset: "mobile"
+
+    # OpenGuardrails
+    openguardrails:
+      enabled: true
+      sensitivity: "medium"
+      enabled_categories:
+        - "sexual"
+        - "violent"
+        - "prompt_injection"
+
+    # ZIP-RC
+    ziprc:
+      enabled: true
+      n_reward_bins: 4
+      n_length_bins: 4
+      n_reserved_tokens: 16
+      early_stopping: true
+      early_stop_threshold: 0.3
+
+    # Validators
+    validators:
+      logic: true
+      hallucination: true
+      manifold: false          # Disabled for speed
+      constraints: false
+
+# Training configuration reference
+# (See configs/training/ for full training configs)
+training_info:
+  pretraining_tokens: "100B"
+  finetuning_tokens: "10B"
+  lottery_ticket_extracted: true
+  quantization_applied: true
+
+# Performance targets
+performance:
+  mobile:
+    memory_mb: 100
+    latency_p95_ms: 50
+    throughput_tokens_per_sec: 100
+
+  server:
+    memory_mb: 200
+    latency_p95_ms: 30
+    throughput_tokens_per_sec: 500
+
+# Metadata
+metadata:
+  created: "2025-01-26"
+  author: "ShallowSeek Team"
+  license: "Apache-2.0"
+  repository: "https://github.com/shallowseek/shallowseek"
