@@ -442,7 +442,7 @@ Where:
 
 ```bash
 # Clone repository
-git clone https://github.com/kianaaa19/shallowseek.git
+git clone https://github.com/sankta-ai/shallowseek.git
 cd shallowseek
 
 # Optional: Setup Redis for LMCache (agentic features)
